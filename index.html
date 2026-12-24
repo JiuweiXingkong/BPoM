@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#087a68">
+  <title>马原研习室 · 马克思主义基本原理</title>
+  <link rel="icon" href="assets/book.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="assets/lessons.js"></script>
+  <script defer src="assets/practice.js"></script>
+  <script defer src="assets/recall.js"></script>
+  <script defer src="assets/papers.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header><div class="frame top">
+    <a class="brand" href="#read"><img src="assets/book.svg" width="38" height="38" alt="">马原研习室</a>
+    <nav aria-label="主导航" id="nav"></nav>
+    <div class="headtools">
+      <button class="searchbox" data-do="search" aria-label="搜索知识点和往年题"><i data-icon="search"></i><span>搜索知识点</span><kbd>/</kbd></button>
+      <button class="icon" id="theme" data-do="theme" aria-label="切换夜间模式"><i data-icon="moon"></i></button>
+    </div>
+  </div></header>
+  <main id="app" class="frame"><noscript>请启用 JavaScript 进行互动复习，或<a href="复习资料.pdf">打开复习资料</a>。</noscript></main>
+  <div id="toast" role="status"></div>
+  <button id="up" class="icon" data-do="top" title="回到顶部" aria-label="回到顶部"><i data-icon="up"></i></button>
+  <dialog id="popup" aria-label="辅助工具"></dialog>
+</body></html>
