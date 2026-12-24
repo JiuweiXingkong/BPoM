@@ -39,11 +39,13 @@ const total=topics.length;
 const chName = i => chapters[i].split(' ')[0];
 const chapterItems = chapters.map((_,c)=>topics.map((t,i)=>t.ch===c?i:-1).filter(i=>i>=0));
 const rowText = r => r.parts.map(p=>p[0]).join('');
-const qById = Object.fromEntries(questions.map(q=>[q.id,q]));
+const qById = Object.fromEntries([...questions,...pastQuestions].map(q=>[q.id,q]));
 const storageKey='bpom-study-1';
-let state={ current:0, mastered:[], favorites:[], wrong:{}, stats:{}, memos:{}, dark:false, round:null };
+let state={ current:0, mastered:[], favorites:[], wrong:{}, stats:{}, memos:{}, dark:false, round:null, last:{}, exam:null, exams:[] };
 let available=true;
 try{ Object.assign(state,JSON.parse(localStorage.getItem(storageKey)||'{}')); }catch{available=false;}
+// Keep prior results from the binary grading system.
+state.round?.answers.forEach(item=>{if(!('score' in item))item.score=item.ok?100:0;});
 function save(){
   try{localStorage.setItem(storageKey,JSON.stringify(state));}
   catch{available=false;toast('本浏览器无法保存进度，请保留当前页面。');}
@@ -67,7 +69,7 @@ function modal(title,content,cls=''){
   popup.showModal();
   popup.scrollTop=0;
 }
-const navItems=[['read','book','知识梳理'],['quiz','edit','答题练习'],['wrong','errors','错题集'],['archive','papers','往年题'],['fav','star','我的收藏']];
+const navItems=[['read','book','知识梳理'],['quiz','edit','答题练习'],['exam','clock','模拟考试'],['archive','papers','往年题'],['wrong','errors','错题集'],['fav','star','我的收藏']];
 let page,opened=new Set([topics[state.current].ch]),recite=false,selectedPaper=0,scope='all',kind='全部',count=10,wrongCh=-1;
 let focusRow=-1,findText='',archiveLine=-1;
 function topbar(){
@@ -87,9 +89,9 @@ function render(){
     opened.add(topics[state.current].ch);
     save();
   }
-  if(page==='archive'&&papers[n])selectedPaper=+n;
+  if(page==='archive'&&papers[n]){selectedPaper=+n;if(extra!=null)archiveLine=+extra;}
   topbar();
-  ({read:reader,quiz:quiz,wrong:mistakes,archive:archive,fav:favorites})[page]();
+  ({read:reader,quiz:quiz,exam:examScreen,wrong:mistakes,archive:archive,fav:favorites})[page]();
   document.title=(page==='read'?topics[state.current].title:navItems.find(a=>a[0]===page)[2])+' · 马原研习室';
   window.scrollTo(0,0);
   if(page==='read'){
@@ -189,6 +191,7 @@ function reader(){
     <div class="titleLine"><h2>${esc(t.title)}</h2>${t.mark?`<span class="priority ${t.mark}">${icon('flame',15)}重点</span>`:''}${dates(t.times)}</div>
     ${recite?'<details class="memo"><summary>查看背诵思路与批注</summary>'+path(t)+notes(t.notes)+'</details>':path(t)+notes(t.notes)}
     <div class="content">${blocks(t)}</div>
+    ${relatedQuestions(id)}
     <div class="reference">${link('复习资料.pdf#page='+(t.page+2),icon('papers',15)+' 原文第 '+t.page+(t.end!==t.page?'–'+t.end:'')+' 页 '+icon('external',13))}${btn('guide','标注说明 '+icon('help',15),'plain')}</div>
     <div class="footActions">${btn('prev',icon('left',16)+'上一节','btn',id?'':'disabled')}${btn('drill',icon('edit',17)+'练习本节','btn primary')}${btn('next','下一节'+icon('right',16),'btn',id===total-1?'disabled':'')}</div>
   </div></article></div>
@@ -207,7 +210,7 @@ function help(){
   <p><span class="mb">蓝色底纹</span> 与 <span class="my">黄色底纹</span> 对应原文的高亮，重叠处以蓝色为主。标题旁的火焰表示原题目有底色。<span class="mr">红字</span>和批注沿用原资料的说明，考次徽标保留了原文的学期与 yxb 标记。</p>
   <p>原资料中的“今年”“去年”等表述沿用整理时的说法，历年记录仅供参考。页码按正文印刷页码显示，PDF 前两页为目录。</p>
   <h3>建议的背诵方法</h3><p>先按背诵思路复述各段，再开启背诵模式，逐段展开核对。用“练习本节”检查遗漏，确信能独立复述后再标记掌握。</p>
-  <p>简答题按关键词辅助核对，允许对照原文自评。学习记录只保存在本机当前浏览器，清除站点数据会同时清除记录。</p>
+  <p>判断与固定答案填空自动判分。简答、长答和往年题由你按 0–100% 自评。低于 80% 的题目记入错题集。学习记录只保存在本机当前浏览器，清除站点数据会同时清除记录。</p>
   ${link('复习资料.pdf',icon('papers')+'查看完整复习资料','btn primary')}</div>`);
 }
 
@@ -227,15 +230,15 @@ function favorites(){
 }
 function mistakes(){
   const ids=wrongIds(wrongCh),all=wrongIds();
-  app.innerHTML=subhead('错题集','共 '+all.length+' 道待巩固题目，重练答对后自动移出。',ids.length?btn('retry',icon('retry',17)+'重练当前错题','btn primary'):'');
-  if(!all.length){app.innerHTML+=empty('done','暂无错题','练习中答错或主动标记的题目会自动收录。','quiz','去练习');return;}
+  app.innerHTML=subhead('错题集','共 '+all.length+' 道待巩固题目，得分达到 80% 后自动移出。',ids.length?btn('retry',icon('retry',17)+'重练当前错题','btn primary'):'');
+  if(!all.length){app.innerHTML+=empty('done','暂无错题','练习和模拟考试中得分低于 80% 的题目会自动收录。','quiz','去练习');return;}
   app.innerHTML+=`<div class="choices filters">${[-1,0,1,2,3,4,5].map(i=>btn('filter:'+i,(i===-1?'全部':chName(i))+' '+wrongIds(i).length,'pill '+(i===wrongCh?'selected':''))).join('')}</div>`+
   (ids.length?ids.map(id=>{
     const q=qById[id],w=state.wrong[id],t=topics[q.topic];
-    return `<section class="card err"><div class="line"><a href="#read/${q.topic}">${chName(t.ch)} · ${t.title} ${icon('external',14)}</a><span>累计错 ${w.count} 次</span></div>
+    return `<section class="card err"><div class="line"><a href="#read/${q.topic}">${chName(t.ch)} · ${t.title} ${icon('external',14)}</a><span>待巩固 ${w.count} 次 ${w.score!=null?"· "+w.score+"%":""}</span></div>
     <h3><span class="label">${q.type}</span>${esc(q.prompt)}</h3>
-    <p>上次回答　${esc(w.answer)||'未作答'}</p>
-    <details><summary>查看参考答案</summary><p>${esc(q.answer)} ${esc(q.hint)}</p></details>
+    ${materialView(q,false)}<p class="mine">上次回答　${esc(w.answer)||'未作答'}</p>
+    <details><summary>查看参考答案</summary>${referenceAnswer(q)}${topicLinks(q)}${sourceLink(q)}</details>
     <div class="errFoot">${btn('remove:'+id,'移出错题集','plain')}${btn('single:'+id,icon('retry',16)+'重练此题','btn')}</div></section>`;
   }).join(''):empty('done','本章暂无错题','可以选择其他章节，或继续练习。','quiz','去练习'));
 }
@@ -255,20 +258,20 @@ function quiz(){
   const sum=weak.reduce((s,w)=>s+w.sum,0);
   const correct=weak.reduce((s,w)=>s+w.right,0);
   const rows=weak.filter(w=>w.sum).sort((a,b)=>a.right/a.sum-b.right/b.sum);
-  app.innerHTML=subhead('答题练习','按章节或知识点抽题，作答后即时核对。',`<a href="#wrong" class="btn">${icon('errors')}错题集 · ${wrongIds().length}</a>`)+
+  app.innerHTML=subhead('答题练习','客观题自动判分，简答与长答题提交后对照参考答案自评。',`<a href="#wrong" class="btn">${icon('errors')}错题集 · ${wrongIds().length}</a>`)+
   `<div class="quizLayout"><section class="card setup"><h2>${icon('edit',22)}设置练习</h2>
     <label for="scope">练习范围</label><select id="scope">${option('all','全部章节',scope)}${option('fav','我的收藏',scope)}
     <optgroup label="按章节">${chapters.map((ch,c)=>option(String(c),ch,scope)).join('')}</optgroup>
     ${chapters.map((ch,c)=>`<optgroup label="${ch}">${chapterItems[c].map(i=>option('t'+i,topics[i].no+'. '+topics[i].title,scope)).join('')}</optgroup>`).join('')}</select>
-    <h3>题型</h3><div class="choices">${['全部','填空','简答','判断'].map(k=>btn('kind:'+k,k,'pill '+(k===kind?'selected':''))).join('')}</div>
+    <h3>题型</h3><div class="choices">${['全部','填空','判断','简答','长答'].map(k=>btn('kind:'+k,k,'pill '+(k===kind?'selected':''))).join('')}</div>
     <h3>练习数量</h3><div class="choices">${[5,10,20,0].map(n=>btn('count:'+n,n?n+' 题':'全部','pill '+(n===count?'selected':''))).join('')}</div>
     <p class="fine">${size?'范围内有 '+size+' 道题，本轮随机抽取 '+Math.min(size,count||size)+' 道。':'当前范围没有可用的练习，请换个范围。'}</p>
     ${btn('start',icon('play',16)+'开始答题','btn primary',size?'':'disabled')}
   </section>
   <aside class="card analytics"><h2>${icon('target',22)}学习统计</h2>
-    <div class="numbers"><div><b>${sum}</b>累计作答</div><div><b>${sum?Math.round(correct/sum*100)+'%':'—'}</b>正确率</div><div><b>${wrongIds().length}</b>待巩固</div></div>
-    <div class="line"><h3>章节正确率</h3><small>点击专项练习</small></div>
-    ${weak.map(({c,sum,right})=>btn('weak:'+c,`<span>${chName(c)}</span><span class="bar"><i style="width:${sum?right/sum*100:0}%"></i></span><span>${sum?Math.round(right/sum*100)+'%':'—'}</span>${icon('right',14)}`,'weak')).join('')}
+    <div class="numbers"><div><b>${sum}</b>累计作答</div><div><b>${sum?percent(correct/sum*100):'—'}</b>平均得分</div><div><b>${wrongIds().length}</b>待巩固</div></div>
+    <div class="line"><h3>章节平均得分</h3><small>点击专项练习</small></div>
+    ${weak.map(({c,sum,right})=>btn('weak:'+c,`<span>${chName(c)}</span><span class="bar"><i style="width:${sum?right/sum*100:0}%"></i></span><span>${sum?percent(right/sum*100):'—'}</span>${icon('right',14)}`,'weak')).join('')}
     ${rows[0]&&rows[0].right<rows[0].sum?`<div class="tip">建议优先巩固${chapters[rows[0].c]}。</div>`:''}
   </aside></div>`;
 }
@@ -282,79 +285,10 @@ function begin(ids,name){
   if(!ids.length)return;
   if(state.round&&state.round.index<state.round.ids.length){
     pendingRound={ids,name};
-    modal('已有练习进行中',`<p>开始新练习会结束上一轮，已提交的记录和错题都会保留。</p><div class="buttons">${btn('resume','继续上一轮','btn')}${btn('replace','开始新练习','btn primary')}</div>`);
+    modal('已有练习进行中',`<p>开始新练习会结束上一轮，已评分的记录和错题都会保留，未评分的回答将丢失。</p><div class="buttons">${btn('resume','继续上一轮','btn')}${btn('replace','开始新练习','btn primary')}</div>`);
     return;
   }
   state.round={ids,name,index:0,answers:[],draft:''};save();go('quiz');
-}
-function norm(s){return s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');}
-function grade(q,value){
-  const a=norm(value);
-  const hits=q.keys.map(group=>group.some(term=>q.type==='简答'?a.includes(norm(term)):a===norm(term)));
-  return {hits,ok:hits.every(Boolean)};
-}
-function submit(value,skip=false){
-  const r=state.round;if(!r||r.answers[r.index])return;
-  const q=qById[r.ids[r.index]];
-  if(!skip&&!norm(value)){toast('请先输入答案');$('#answer')?.focus();return;}
-  const result=grade(q,value);
-  const item={value,hits:result.hits,ok:!skip&&result.ok,skip,before:state.wrong[q.id]||null};
-  r.answers.push(item);
-  const s=state.stats[q.topic]??={sum:0,correct:0};
-  s.sum++;
-  record(q,item);
-}
-function record(q,item){
-  const s=state.stats[q.topic];
-  if(item.ok){s.correct++;delete state.wrong[q.id];}
-  else state.wrong[q.id]={count:(item.before?.count||0)+1,answer:item.value,time:Date.now()};
-  save();topbar();roundView();
-  if($('#feedback'))$('#feedback').scrollIntoView({block:'nearest'});
-}
-function feedback(q,item){
-  const {value,hits,ok,skip,adjusted}=item;
-  return `<div id="feedback" class="${ok?'good':'bad'}" role="status">
-    <div class="line"><b>${icon(ok?'done':'errors')} ${adjusted?'自评 · ':''}${ok?(q.type==='简答'&&!adjusted?'要点已覆盖':'回答正确'):(skip?'已查看答案':'需巩固')}</b><small>${ok?(item.before?'已移出错题集':''):'已加入错题集'}</small></div>
-    ${value?`<p>你的回答　${esc(value)}</p>`:''}
-    <p><strong>参考答案</strong>　${esc(q.answer)} ${esc(q.hint)}</p>
-    ${q.type==='简答'?`<div class="keylist">${q.keys.map(([k],i)=>`<span class="${hits[i]?'hit':'miss'}">${icon(hits[i]?'check':'close',14)}${esc(k)}</span>`).join('')}</div><p class="fine">匹配到 ${hits.filter(Boolean).length} / ${hits.length} 个要点。关键词匹配无法判断语义和逻辑，请对照参考答案自评。</p>`:''}
-    <div class="line"><a href="#read/${q.topic}">回看知识点 ${icon('arrow',16)}</a>${q.type!=='判断'||skip?btn('adjust',ok?'自评未掌握':'自评正确','plain'):''}</div></div>`;
-}
-function roundView(){
-  const r=state.round,i=r.index,sz=r.ids.length;
-  if(i>=sz){
-    const missed=r.ids.filter((_,i)=>!r.answers[i].ok),correct=sz-missed.length;
-    app.innerHTML=`<div class="round"><section class="card result"><div class="score">${Math.round(correct/sz*100)}<small>%</small></div><h1>本轮练习完成</h1><p>共 ${sz} 题，答对 ${correct} 题，${missed.length} 题待巩固。</p>
-    <div class="buttons">${btn('stop','返回练习设置','btn')}${missed.length?btn('again',icon('retry')+'再练错题','btn primary'):btn('repeat','再练一次','btn primary')}</div></section>
-    <div class="card savedList">${r.ids.map((id,j)=>`<div class="saved"><a href="#read/${qById[id].topic}"><small>${topics[qById[id].topic].title}</small><h3>${j+1}. ${esc(qById[id].prompt)}</h3></a><span class="${r.answers[j].ok?'yes':'no'}">${r.answers[j].ok?'正确':'待巩固'}</span></div>`).join('')}</div></div>`;return;
-  }
-  const q=qById[r.ids[i]],t=topics[q.topic],item=r.answers[i],judge=q.type==='判断';
-  app.innerHTML=`<div class="round"><div class="line roundHead"><h2>${esc(r.name)}</h2>${btn('stop','结束练习 '+icon('close',16),'plain')}</div>
-  <section class="card test">
-    <div class="line"><span>${chName(t.ch)} · ${t.title}</span><b>${i+1} / ${sz}</b></div>
-    <div class="bar"><i style="width:${(i+1)/sz*100}%"></i></div>
-    <span class="label">${q.type}题</span><h2>${esc(q.prompt)}</h2>
-    ${item?feedback(q,item):judge?`<div class="judge">${btn('true',icon('done')+'正确','btn')}${btn('false',icon('close')+'错误','btn')}</div>`:
-    `<textarea aria-label="输入答案" id="answer" maxlength="3000" rows="${q.type==='简答'?5:2}" placeholder="${q.type==='简答'?'用自己的话写下要点，提交后对照关键词自评…':'请输入答案…'}">${esc(r.draft)}</textarea><div class="fine">${q.type==='简答'?'按要点匹配 · Ctrl + Enter 提交':'忽略标点和空格 · Enter 提交'}</div>`}
-    <div class="actions">${item?btn('nextq',(i+1===sz?'查看结果':'下一题')+icon('arrow',17),'btn primary'):
-      btn('skip','不会，查看答案','plain')+(judge?'':btn('submit','提交答案','btn primary'))}</div>
-  </section></div>`;
-}
-function archive(){
-  const p=papers[selectedPaper];
-  app.innerHTML=subhead('往年题','按学期和来源查阅原题。回忆和讨论内容仅供参考。',btn('search',icon('search',16)+'搜索往年题','btn'))+
-  `<div class="layout archive"><aside class="card archives"><h2>${icon('papers')}资料目录</h2>${papers.map((p,i)=>`<a href="#archive/${i}" class="${i===selectedPaper?'chosen':''}">${esc(p.title)}</a>`).join('')}</aside>
-  <section class="card paperView"><select id="paperSelect" aria-label="选择试卷">${papers.map((p,i)=>option(''+i,p.title,''+selectedPaper)).join('')}</select><div class="line"><h2>${esc(p.title)}</h2>${link(p.src,icon('external',15)+'原文件')}</div>
-    <p class="fine">${esc(p.note)}</p>
-    ${p.lines.length?`<details class="memo" ${state.memos[selectedPaper]?'open':''}><summary>写下我的答题思路</summary><textarea aria-label="本卷答题笔记" rows="5" maxlength="30000" id="memo" placeholder="按题号记下答题要点，自动保存在本机…">${esc(state.memos[selectedPaper])}</textarea></details>`:'<p>原资料中此学期标为“待投稿”，尚无题目。</p>'}
-    ${p.lines.map((v,i)=>{
-      const heading=/^(?:[一二三四五六七八九十]+[、.．]|辨析（|PART |[a-f]\. |材料：)/.test(v);
-      const comment=selectedPaper===1&&i>=14;
-      return `${comment&&i===14?'<h3>原帖讨论</h3>':''}<p id="line${i}" class="${heading?'paperH':''} ${comment?'discussion':''} ${v[0]==='#'?'fine':''}">${esc(v)}</p>`;
-    }).join('')}
-  </section></div>`;
-  const current=$('.archives .chosen');
-  if(current)current.parentNode.scrollTop=current.offsetTop-current.parentNode.offsetTop-90;
 }
 function openSearch(){
   modal('搜索资料',`<label class="query">${icon('search',20)}<input id="query" autocomplete="off" placeholder="输入知识点、批注、考次或试题关键词" maxlength="90"></label><div class="choices" id="where">${['知识点','练习题','往年题'].map(s=>btn('where:'+s,s,'pill '+(s===(page==='archive'?'往年题':'知识点')?'selected':''))).join('')}</div><div id="hits"></div>`,'searchModal');
@@ -378,7 +312,11 @@ function search(){
     else if(j>=0)add(title,a[j],'read:'+i+'-'+j);
   });
   if(tab==='练习题')questions.forEach(q=>add(q.type+' · '+topics[q.topic].title,q.prompt,'single:'+q.id));
+  if(tab==='往年题'&&k)pastQuestions.forEach(q=>{
+    if(!q.prompt.toLowerCase().includes(k)&&q.answer.toLowerCase().includes(k))add(papers[q.paper].title+' · 参考答案',q.answer,'paper:'+q.paper+'-'+q.index);
+  });
   if(tab==='往年题')papers.forEach((p,i)=>{
+
     if(!k||p.title.includes(k))add(p.title,p.note||p.lines[0]||'待投稿','paper:'+i);
     else p.lines.forEach((v,j)=>{if(v.toLowerCase().includes(k))add(p.title,v,'paper:'+i+'-'+j);});
   });
@@ -402,6 +340,7 @@ function directoryChange(){
 function dispatch(action,el){
   const [key,arg]=action.split(':'),n=Number(arg),r=state.round;
   switch(key){
+    default:examAction(key,arg,el);break;
     case 'theme':state.dark=!state.dark;theme();save();break;
     case 'guide':modalClose();help();break;
     case 'directory':modal('选择知识点','<div class="dirInner">'+directory()+'</div>','drawer');break;
@@ -428,22 +367,26 @@ function dispatch(action,el){
     case 'kind':kind=arg;quiz();break;
     case 'count':count=n;quiz();break;
     case 'start':begin(shuffle(pool().map(q=>q.id)).slice(0,count||undefined),'章节练习');break;
-    case 'single':popup.close();begin([arg],'单题练习');break;
+    case 'single':popup.close();begin([arg],qById[arg].paper!=null?'往年题自评':'单题练习');break;
     case 'resume':go('quiz');break;
     case 'replace':state.round=null;begin(pendingRound.ids,pendingRound.name);pendingRound=null;break;
     case 'true':case 'false':submit(key==='true'?'正确':'错误');break;
     case 'submit':submit($('#answer').value.trim());break;
     case 'skip':submit($('#answer')?.value.trim()||'',true);break;
-    case 'adjust':{
-      const item=r.answers[r.index],q=qById[r.ids[r.index]];
-      if(item.ok)state.stats[q.topic].correct--;
-      item.ok=!item.ok;item.adjusted=true;
-      record(q,item);break;
+    case 'rate':setRating(arg);break;
+    case 'confirmScore':confirmScore();break;
+    case 'explain':toggleSolution(el,el.getAttribute('aria-expanded')!=='true');break;
+    case 'allRefs':{
+      const open=!!$('.answerBox[hidden]');
+      $$('.solution').forEach(b=>toggleSolution(b,open));
+      el.textContent=open?'收起全部答案':'展开全部答案';
+      break;
     }
-    case 'nextq':r.index++;r.draft='';save();roundView();window.scrollTo(0,0);break;
-    case 'stop':if(r.index<r.ids.length){modal('结束本轮练习？','<p>本轮已提交的答题记录和错题会保留。</p><div class="buttons">'+btn('close','继续练习','btn')+btn('end','结束练习','btn primary')+'</div>');break;}
+    case 'related':showRelated(n);break;
+    case 'nextq':if(r.answers[r.index]?.score==null)return;r.index++;r.draft='';save();roundView();window.scrollTo(0,0);break;
+    case 'stop':if(r.index<r.ids.length){modal('结束本轮练习？','<p>已评分的记录和错题会保留，未评分的回答将丢失。</p><div class="buttons">'+btn('close','继续练习','btn')+btn('end','结束练习','btn primary')+'</div>');break;}
     case 'end':popup.close();state.round=null;save();quiz();window.scrollTo(0,0);break;
-    case 'again':begin(r.ids.filter((_,i)=>!r.answers[i].ok),'本轮错题');break;
+    case 'again':begin(r.ids.filter((_,i)=>r.answers[i].score<mastery),'本轮错题');break;
     case 'repeat':begin(shuffle(r.ids),r.name);break;
     case 'filter':wrongCh=n;mistakes();break;
     case 'remove':delete state.wrong[arg];save();topbar();mistakes();toast('已移出错题集');break;
@@ -492,3 +435,5 @@ window.addEventListener('scroll',()=>$('#up').classList.toggle('visible',scrollY
 if('scrollRestoration' in history)history.scrollRestoration='manual';
 $$('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
 theme();render();
+setInterval(examTick,1000);
+document.addEventListener('visibilitychange',examTick);
